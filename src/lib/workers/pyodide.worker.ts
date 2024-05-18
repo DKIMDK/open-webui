@@ -1,10 +1,19 @@
-// webworker.js
-// Setup your project to serve `py-worker.js`. You should also serve
-// `pyodide.js`, and all its associated `.asm.js`, `.json`,
-// and `.wasm` files as well:
-importScripts('/pyodide/pyodide.js');
+import { loadPyodide, type PyodideInterface } from 'pyodide';
 
-async function loadPyodideAndPackages(packages = []) {
+declare global {
+	interface Window {
+		stdout: string | null;
+		stderr: string | null;
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		result: any;
+		pyodide: PyodideInterface;
+		packages: string[];
+		// eslint-disable-next-line @typescript-eslint/no-explicit-any
+		[key: string]: any;
+	}
+}
+
+async function loadPyodideAndPackages(packages: string[] = []) {
 	self.stdout = null;
 	self.stderr = null;
 	self.result = null;
@@ -21,16 +30,16 @@ async function loadPyodideAndPackages(packages = []) {
 			}
 		},
 		stderr: (text) => {
-			console.log('An error occured:', text);
+			console.log('An error occurred:', text);
 			if (self.stderr) {
 				self.stderr += `${text}\n`;
 			} else {
 				self.stderr = `${text}\n`;
 			}
-		}
+		},
+		packages: ['micropip']
 	});
 
-	await self.pyodide.loadPackage('micropip');
 	const micropip = self.pyodide.pyimport('micropip');
 
 	await micropip.set_index_urls('https://pypi.org/pypi/{package_name}/json');
@@ -40,7 +49,7 @@ async function loadPyodideAndPackages(packages = []) {
 self.onmessage = async (event) => {
 	const { id, code, ...context } = event.data;
 
-	console.log(event.data)
+	console.log(event.data);
 
 	// The worker copies the context in its own "memory" (an object mapping name to values)
 	for (const key of Object.keys(context)) {
@@ -53,3 +62,5 @@ self.onmessage = async (event) => {
 	self.result = await self.pyodide.runPythonAsync(code);
 	self.postMessage({ id, result: self.result, stdout: self.stdout, stderr: self.stderr });
 };
+
+export default {};
