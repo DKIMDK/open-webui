@@ -799,6 +799,13 @@ PIP_PACKAGE_INDEX_OPTIONS = os.getenv("PIP_PACKAGE_INDEX_OPTIONS", "").split()
 
 
 ####################################
+# DIFY OPTIONS
+####################################
+
+DIFY_API_BASE_URL = os.environ.get("DIFY_API_BASE_URL", "")
+DIFY_API_KEY = os.environ.get("DIFY_API_KEY", "")
+
+####################################
 # PROGRESSIVE WEB APP OPTIONS
 ####################################
 

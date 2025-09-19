@@ -66,6 +66,7 @@ from open_webui.routers import (
     images,
     ollama,
     openai,
+    dify,
     retrieval,
     pipelines,
     tasks,
@@ -113,6 +114,11 @@ from open_webui.config import (
     OPENAI_API_BASE_URLS,
     OPENAI_API_KEYS,
     OPENAI_API_CONFIGS,
+    # Dify
+    ENABLE_DIFY_API,
+    DIFY_API_BASE_URLS,
+    DIFY_API_KEYS,
+    DIFY_API_CONFIGS,
     # Direct Connections
     ENABLE_DIRECT_CONNECTIONS,
     # Model list
@@ -649,6 +655,17 @@ app.state.config.OPENAI_API_KEYS = OPENAI_API_KEYS
 app.state.config.OPENAI_API_CONFIGS = OPENAI_API_CONFIGS
 
 app.state.OPENAI_MODELS = {}
+
+########################################
+#
+# DIFY
+#
+########################################
+
+app.state.config.ENABLE_DIFY_API = ENABLE_DIFY_API
+app.state.config.DIFY_API_BASE_URLS = DIFY_API_BASE_URLS
+app.state.config.DIFY_API_KEYS = DIFY_API_KEYS
+app.state.config.DIFY_API_CONFIGS = DIFY_API_CONFIGS
 
 ########################################
 #
@@ -1226,6 +1243,7 @@ app.mount("/ws", socket_app)
 
 app.include_router(ollama.router, prefix="/ollama", tags=["ollama"])
 app.include_router(openai.router, prefix="/openai", tags=["openai"])
+app.include_router(dify.router, prefix="/dify", tags=["dify"])
 
 
 app.include_router(pipelines.router, prefix="/api/v1/pipelines", tags=["pipelines"])

@@ -30,6 +30,8 @@ from open_webui.env import (
     WEBUI_AUTH,
     WEBUI_FAVICON_URL,
     WEBUI_NAME,
+    DIFY_API_BASE_URL,
+    DIFY_API_KEY,
     log,
 )
 from open_webui.internal.db import Base, get_db
@@ -3487,4 +3489,32 @@ LDAP_ATTRIBUTE_FOR_GROUPS = PersistentConfig(
     "LDAP_ATTRIBUTE_FOR_GROUPS",
     "ldap.server.attribute_for_groups",
     os.environ.get("LDAP_ATTRIBUTE_FOR_GROUPS", "memberOf"),
+)
+
+####################################
+# Dify Configuration
+####################################
+
+ENABLE_DIFY_API = PersistentConfig(
+    "ENABLE_DIFY_API",
+    "dify.enable",
+    os.environ.get("ENABLE_DIFY_API", "False").lower() == "true",
+)
+
+DIFY_API_BASE_URLS = PersistentConfig(
+    "DIFY_API_BASE_URLS",
+    "dify.api.base_urls",
+    [DIFY_API_BASE_URL] if DIFY_API_BASE_URL else [],
+)
+
+DIFY_API_KEYS = PersistentConfig(
+    "DIFY_API_KEYS",
+    "dify.api.keys",
+    [DIFY_API_KEY] if DIFY_API_KEY else [],
+)
+
+DIFY_API_CONFIGS = PersistentConfig(
+    "DIFY_API_CONFIGS",
+    "dify.api.configs",
+    {},
 )
