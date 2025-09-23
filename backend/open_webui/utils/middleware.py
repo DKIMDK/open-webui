@@ -52,6 +52,11 @@ from open_webui.routers.pipelines import (
 from open_webui.routers.memories import query_memory, QueryMemoryForm
 
 from open_webui.utils.webhook import post_webhook
+from open_webui.utils.vacation_detector import (
+    detect_vacation_request,
+    process_vacation_request_with_dify,
+    extract_vacation_info
+)
 
 
 from open_webui.models.users import UserModel
@@ -875,6 +880,62 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
     # Model "Knowledge" handling
     user_message = get_last_user_message(form_data["messages"])
+
+    # DEBUG: 모든 사용자 메시지 로그
+    log.info(f"DEBUG: User message received from user {user.id}: '{user_message}'")
+
+    # 휴가 신청 감지 및 처리
+    if user_message:
+        is_vacation_request = detect_vacation_request(user_message)
+        log.info(f"DEBUG: Vacation detection result for '{user_message}': {is_vacation_request}")
+
+        if is_vacation_request:
+            log.info(f"DEBUG: Vacation request detected from user {user.id}: {user_message[:100]}")
+
+            # 휴가 정보 추출
+            vacation_info = extract_vacation_info(user_message)
+            log.info(f"DEBUG: Extracted vacation info: {vacation_info}")
+
+            # Dify 설정 확인
+            enable_dify = request.app.state.config.ENABLE_DIFY_API
+            base_urls = request.app.state.config.DIFY_API_BASE_URLS
+            api_keys = request.app.state.config.DIFY_API_KEYS
+
+            log.info(f"DEBUG: Dify settings - Enable: {enable_dify}, URLs: {base_urls}, Keys: {len(api_keys) if api_keys else 0} keys")
+
+            # Dify API로 휴가 신청 처리 (백그라운드에서 비동기 실행)
+            try:
+                dify_response = await process_vacation_request_with_dify(
+                    user_message,
+                    str(user.id),
+                    enable_dify_api=enable_dify,
+                    base_urls=base_urls,
+                    api_keys=api_keys
+                )
+
+                if dify_response:
+                    log.info(f"DEBUG: Vacation request processed successfully via Dify for user {user.id}")
+
+                    # 이벤트 발송 (프론트엔드에 알림)
+                    await event_emitter(
+                        {
+                            "type": "vacation:request_processed",
+                            "data": {
+                                "message": "휴가 신청이 접수되었습니다.",
+                                "vacation_info": vacation_info,
+                                "dify_response": dify_response,
+                                "done": True
+                            },
+                        }
+                    )
+                else:
+                    log.warning(f"DEBUG: Failed to process vacation request via Dify for user {user.id}")
+
+            except Exception as e:
+                log.exception(f"DEBUG: Error processing vacation request for user {user.id}: {e}")
+    else:
+        log.info(f"DEBUG: No user message found in request from user {user.id}")
+
     model_knowledge = model.get("info", {}).get("meta", {}).get("knowledge", False)
 
     if model_knowledge:

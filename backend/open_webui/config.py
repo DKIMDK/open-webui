@@ -3498,7 +3498,8 @@ LDAP_ATTRIBUTE_FOR_GROUPS = PersistentConfig(
 ENABLE_DIFY_API = PersistentConfig(
     "ENABLE_DIFY_API",
     "dify.enable",
-    os.environ.get("ENABLE_DIFY_API", "False").lower() == "true",
+    os.environ.get("ENABLE_DIFY_API", "True").lower() == "true",
+    
 )
 
 DIFY_API_BASE_URLS = PersistentConfig(
