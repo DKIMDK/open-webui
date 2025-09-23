@@ -916,14 +916,58 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 if dify_response:
                     log.info(f"DEBUG: Vacation request processed successfully via Dify for user {user.id}")
 
+                    # Dify 응답에서 텍스트 추출
+                    dify_output_text = None
+                    try:
+                        if dify_response.get("data") and dify_response["data"].get("outputs"):
+                            outputs = dify_response["data"]["outputs"]
+                            log.info(f"DEBUG: Raw outputs: {outputs}")
+
+                            # outputs의 첫 번째 값을 가져옴 (텍스트든 JSON이든 상관없이)
+                            if isinstance(outputs, dict) and outputs:
+                                first_key = next(iter(outputs))
+                                dify_output_text = outputs.get(first_key)
+                                log.info(f"DEBUG: First key '{first_key}' value: {dify_output_text}")
+
+                                # JSON 형태라면 문자열로 변환
+                                if isinstance(dify_output_text, (dict, list)):
+                                    import json
+                                    dify_output_text = json.dumps(dify_output_text, ensure_ascii=False, indent=2)
+                            elif isinstance(outputs, str):
+                                dify_output_text = outputs
+                    except Exception as e:
+                        log.error(f"DEBUG: Error extracting Dify output: {e}")
+                        dify_output_text = str(dify_response.get("data", {}).get("outputs", "Dify 응답을 처리할 수 없습니다."))
+
+                    log.info(f"DEBUG: Dify output text: {dify_output_text}")
+
+                    # Dify 응답을 채팅에 직접 표시
+                    if dify_output_text:
+                        max_length = 500
+                        if len(dify_output_text) > max_length:
+                            truncated_text = dify_output_text[:max_length] + "...\n(응답이 너무 길어 일부만 표시됩니다.)"
+                            log.info(f"DEBUG: Dify output truncated for display: {truncated_text}")
+                        else:
+                            truncated_text = dify_output_text
+                        # Dify 응답을 assistant 메시지로 바로 추가 (AI 개입 없이)
+                        from open_webui.utils.misc import add_or_update_user_message
+
+                        # 사용자 메시지 뒤에 assistant 응답을 직접 추가
+                        assistant_message = {
+                            "role": "assistant",
+                            "content": truncated_text
+                            }
+        
+                        form_data["messages"].append(assistant_message)
+
                     # 이벤트 발송 (프론트엔드에 알림)
                     await event_emitter(
                         {
                             "type": "vacation:request_processed",
                             "data": {
-                                "message": "휴가 신청이 접수되었습니다.",
+                                "message": "휴가 신청이 처리되었습니다.",
                                 "vacation_info": vacation_info,
-                                "dify_response": dify_response,
+                                "dify_output": dify_output_text,
                                 "done": True
                             },
                         }

@@ -11,7 +11,7 @@ log = logging.getLogger(__name__)
 # 휴가 신청 관련 키워드
 VACATION_KEYWORDS = [
     "휴가", "연차", "병가", "출산휴가", "육아휴직", "공가", "경조사", "조퇴", "지각", "외출",
-    "오후반차", "오전반차"
+    "오후반차", "오전반차", "반차"
 ]
 
 # 날짜 패턴 (한국어/영어)
@@ -52,7 +52,7 @@ def detect_vacation_request(message: str) -> bool:
     log.info(f"DEBUG: Date pattern found: {has_date_pattern}")
 
     # 3. 신청/요청 관련 키워드 확인
-    request_keywords = ["신청", "요청", "부탁", "승인", "허가", "결재", "하고싶", "하고 싶", "쓰고싶"]
+    request_keywords = ["신청", "요청", "부탁", "승인", "허가", "결재", "하고싶", "하고 싶", "쓰고 싶", "쓰고싶"]
     has_request_keyword = any(keyword in message_lower for keyword in request_keywords)
     log.info(f"DEBUG: Request keyword found: {has_request_keyword}")
 
