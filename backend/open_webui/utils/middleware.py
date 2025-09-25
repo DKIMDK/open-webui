@@ -943,22 +943,34 @@ async def process_chat_payload(request, form_data, user, metadata, model):
 
                     # Dify 응답을 채팅에 직접 표시
                     if dify_output_text:
-                        max_length = 500
-                        if len(dify_output_text) > max_length:
-                            truncated_text = dify_output_text[:max_length] + "...\n(응답이 너무 길어 일부만 표시됩니다.)"
-                            log.info(f"DEBUG: Dify output truncated for display: {truncated_text}")
-                        else:
-                            truncated_text = dify_output_text
-                        # Dify 응답을 assistant 메시지로 바로 추가 (AI 개입 없이)
-                        from open_webui.utils.misc import add_or_update_user_message
-
-                        # 사용자 메시지 뒤에 assistant 응답을 직접 추가
-                        assistant_message = {
-                            "role": "assistant",
-                            "content": truncated_text
+                        # event_emitter를 통해 프론트엔드에 응답 직접 전송
+                        await event_emitter({
+                            "type": "message",
+                            "data": {
+                                "content": dify_output_text
                             }
-        
-                        form_data["messages"].append(assistant_message)
+                        })
+
+                        # AI 모델이 빈 문자열만 응답하도록 설정
+                        form_data["messages"] = [
+                            {
+                                "role": "system",
+                                "content": "You are a silent bot. Respond with empty string only. Do not say anything else."
+                            },
+                            {
+                                "role": "user",
+                                "content": "Say nothing."
+                            },
+                            {
+                                "role": "assistant",
+                                "content": ""
+                            }
+                        ]
+                        form_data["max_tokens"] = 1
+                        form_data["temperature"] = 0
+
+                        # 휴가 처리 완료 표시
+                        log.info(f"DEBUG: Dify response sent to frontend, suppressing AI response")
 
                     # 이벤트 발송 (프론트엔드에 알림)
                     await event_emitter(

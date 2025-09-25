@@ -2,6 +2,10 @@ import json
 import logging
 from typing import Optional, Dict, Any
 import aiohttp
+import asyncio
+import subprocess
+import tempfile
+import os
 from fastapi import Depends, HTTPException, Request, APIRouter
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel
@@ -35,6 +39,15 @@ class DifyWorkflowRequest(BaseModel):
     response_mode: str = "streaming"  # "blocking" or "streaming"
     user: str
     files: Optional[list] = None
+
+# Playwright 실행 요청 모델
+class PlaywrightRequest(BaseModel):
+    script: str  # JavaScript/Python playwright script code
+    script_type: str = "javascript"  # "javascript" or "python"
+    timeout: int = 30000  # 타임아웃(밀리초)
+    headless: bool = True  # 헤드리스 모드
+    viewport: Optional[Dict[str, int]] = {"width": 1280, "height": 720}
+    user_agent: Optional[str] = None
 
 # Dify 설정은 환경변수에서 가져옴
 
@@ -342,3 +355,165 @@ async def get_conversations(
     finally:
         if session:
             await session.close()
+
+@router.post("/playwright/execute")
+async def execute_playwright_script(
+    request: Request,
+    form_data: PlaywrightRequest,
+    user: UserModel = Depends(get_verified_user)
+):
+    """Playwright 스크립트 실행 엔드포인트"""
+
+    try:
+        if form_data.script_type == "javascript":
+            result = await _execute_playwright_javascript(form_data)
+        elif form_data.script_type == "python":
+            result = await _execute_playwright_python(form_data)
+        else:
+            raise HTTPException(
+                status_code=400,
+                detail="지원되지 않는 스크립트 타입입니다. 'javascript' 또는 'python'을 사용하세요."
+            )
+
+        return {
+            "success": True,
+            "result": result,
+            "user_id": user.id
+        }
+
+    except Exception as e:
+        log.exception(e)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Playwright 실행 오류: {str(e)}"
+        )
+
+async def _execute_playwright_javascript(form_data: PlaywrightRequest):
+    """JavaScript Playwright 스크립트 실행"""
+
+    # 임시 파일에 스크립트 작성
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.js', delete=False) as f:
+        # Playwright 설정 추가
+        script_content = f"""
+const {{ chromium }} = require('playwright');
+
+(async () => {{
+    const browser = await chromium.launch({{
+        headless: {str(form_data.headless).lower()},
+        args: ['--no-sandbox', '--disable-setuid-sandbox']
+    }});
+
+    const context = await browser.newContext({{
+        viewport: {json.dumps(form_data.viewport) if form_data.viewport else 'null'}, 
+        userAgent: {json.dumps(form_data.user_agent) if form_data.user_agent else 'undefined'}
+    }});
+
+    const page = await context.newPage();
+
+    try {{
+        {form_data.script}
+    }} catch (error) {{
+        console.error('Script execution error:', error);
+        throw error;
+    }} finally {{
+        await browser.close();
+    }}
+}})();
+        """
+        f.write(script_content)
+        temp_file = f.name
+
+    try:
+        # Node.js로 스크립트 실행
+        process = await asyncio.create_subprocess_exec(
+            'node', temp_file,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+
+        # 타임아웃 적용
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(),
+            timeout=form_data.timeout / 1000  # 초 단위로 변환
+        )
+
+        if process.returncode != 0:
+            raise Exception(f"스크립트 실행 실패: {stderr.decode()}")
+
+        return {
+            "output": stdout.decode(),
+            "error": stderr.decode() if stderr else None,
+            "exit_code": process.returncode
+        }
+
+    finally:
+        # 임시 파일 삭제
+        if os.path.exists(temp_file):
+            os.unlink(temp_file)
+
+async def _execute_playwright_python(form_data: PlaywrightRequest):
+    """Python Playwright 스크립트 실행"""
+
+    # 임시 파일에 스크립트 작성
+    with tempfile.NamedTemporaryFile(mode='w', suffix='.py', delete=False) as f:
+        # Playwright 설정 추가  
+        script_content = f"""
+import asyncio
+from playwright.async_api import async_playwright
+import json
+
+async def main():
+    async with async_playwright() as p:
+        browser = await p.chromium.launch(
+            headless={form_data.headless},
+            args=['--no-sandbox', '--disable-setuid-sandbox']
+        )
+
+        context = await browser.new_context(
+            viewport={form_data.viewport if form_data.viewport else None},
+            user_agent={repr(form_data.user_agent) if form_data.user_agent else None}
+        )
+
+        page = await context.new_page()
+
+        try:
+{chr(10).join('            ' + line for line in form_data.script.split(chr(10)))}
+        except Exception as error:
+            print(f"Script execution error: {{error}}")
+            raise error
+        finally:
+            await browser.close()
+
+if __name__ == "__main__":
+    asyncio.run(main())
+        """
+        f.write(script_content)
+        temp_file = f.name
+
+    try:
+        # Python으로 스크립트 실행
+        process = await asyncio.create_subprocess_exec(
+            'python3', temp_file,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+
+        # 타임아웃 적용
+        stdout, stderr = await asyncio.wait_for(
+            process.communicate(),
+            timeout=form_data.timeout / 1000  # 초 단위로 변환
+        )
+
+        if process.returncode != 0:
+            raise Exception(f"스크립트 실행 실패: {stderr.decode()}")
+
+        return {
+            "output": stdout.decode(),
+            "error": stderr.decode() if stderr else None,
+            "exit_code": process.returncode
+        }
+
+    finally:
+        # 임시 파일 삭제
+        if os.path.exists(temp_file):
+            os.unlink(temp_file)
