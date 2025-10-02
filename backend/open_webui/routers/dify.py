@@ -6,7 +6,7 @@ import asyncio
 import subprocess
 import tempfile
 import os
-from fastapi import Depends, HTTPException, Request, APIRouter
+from fastapi import Depends, HTTPException, Request, APIRouter, File, UploadFile, Form
 from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel
 from starlette.background import BackgroundTask
@@ -517,3 +517,71 @@ if __name__ == "__main__":
         # 임시 파일 삭제
         if os.path.exists(temp_file):
             os.unlink(temp_file)
+
+
+@router.post("/files/upload")
+async def upload_file_to_dify(
+    request: Request,
+    file: UploadFile = File(...),
+    user_sign: str = Form(...),
+    user_obj: UserModel = Depends(get_verified_user)
+):
+    """OpenWebUI에서 업로드된 파일을 Dify로 전달하는 API"""
+
+    if not request.app.state.config.ENABLE_DIFY_API or not request.app.state.config.DIFY_API_BASE_URLS or not request.app.state.config.DIFY_API_KEYS:
+        raise HTTPException(
+            status_code=400,
+            detail="Dify API configuration not found. Please configure Dify API settings first."
+        )
+
+    base_url = request.app.state.config.DIFY_API_BASE_URLS[0]
+    api_key = request.app.state.config.DIFY_API_KEYS[0]
+
+    url = f"{base_url}/files/upload"
+
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+    }
+
+    session = None
+    r = None
+
+    try:
+        session = aiohttp.ClientSession(
+            trust_env=True,
+            timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+        )
+
+        # Dify API로 파일 전달을 위한 FormData 구성
+        form_data = aiohttp.FormData()
+        form_data.add_field("file", file.file, filename=file.filename, content_type=file.content_type)
+        form_data.add_field("user_sign", user_sign)
+
+        r = await session.post(
+            url=url,
+            data=form_data,
+            headers=headers,
+            ssl=AIOHTTP_CLIENT_SESSION_SSL,
+        )
+
+        # 응답 처리
+        try:
+            response_data = await r.json()
+        except Exception:
+            response_data = await r.text()
+
+        if r.status >= 400:
+            return JSONResponse(status_code=r.status, content=response_data)
+
+        log.info(f"File uploaded to Dify successfully: {file.filename}")
+        return response_data
+
+    except Exception as e:
+        log.exception(e)
+        raise HTTPException(
+            status_code=r.status if r else 500,
+            detail=f"Dify File Upload Error: {str(e)}"
+        )
+    finally:
+        await cleanup_response(r, session)
+

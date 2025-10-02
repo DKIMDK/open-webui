@@ -1,6 +1,8 @@
 import re
 import logging
 import aiohttp
+import base64
+import io
 from typing import Optional, Dict, Any
 
 # Dify 설정은 런타임에 app.state.config에서 가져옴
@@ -25,13 +27,13 @@ DATE_PATTERNS = [
 
 def detect_vacation_request(message: str) -> bool:
     """
-    메시지에서 휴가 신청 관련 내용을 감지합니다.
+    메시지에서 휴가 관련 내용을 감지합니다. (신청, 조회, 질문 포함)
 
     Args:
         message: 사용자 메시지
 
     Returns:
-        bool: 휴가 신청 관련 내용이 감지되면 True
+        bool: 휴가 관련 내용이 감지되면 True
     """
     if not message:
         log.info("DEBUG: Empty message received")
@@ -56,14 +58,128 @@ def detect_vacation_request(message: str) -> bool:
     has_request_keyword = any(keyword in message_lower for keyword in request_keywords)
     log.info(f"DEBUG: Request keyword found: {has_request_keyword}")
 
-    # 휴가 키워드와 (날짜 패턴 또는 요청 키워드) 모두 있으면 휴가 신청으로 판단
-    result = has_vacation_keyword and (has_date_pattern or has_request_keyword)
+    # 4. 조회/질문 관련 키워드 확인
+    inquiry_keywords = [
+        "남았", "남은", "잔여", "얼마", "몇", "현황", "조회", "확인", "보여", "알려",
+        "언제", "가능", "될까", "되나", "되는", "체크", "검색", "찾아"
+    ]
+    has_inquiry_keyword = any(keyword in message_lower for keyword in inquiry_keywords)
+    log.info(f"DEBUG: Inquiry keyword found: {has_inquiry_keyword}")
+
+    # 휴가 키워드가 있고 아래 중 하나라도 만족하면 휴가 관련으로 판단
+    # - 날짜 패턴이 있거나
+    # - 신청 키워드가 있거나
+    # - 조회 키워드가 있는 경우
+    result = has_vacation_keyword and (has_date_pattern or has_request_keyword or has_inquiry_keyword)
     log.info(f"DEBUG: Final vacation detection result: {result}")
     return result
+
+
+async def upload_image_to_dify(
+    image_url: str,
+    base_url: str,
+    api_key: str,
+    user_id: str
+) -> Optional[str]:
+    """
+    이미지를 Dify에 업로드하고 파일 ID를 반환합니다.
+
+    Args:
+        image_url: 이미지 URL (data: URL)
+        base_url: Dify API 베이스 URL
+        api_key: Dify API 키
+        user_id: 사용자 ID
+
+    Returns:
+        str: 업로드된 파일의 ID 또는 None (실패시)
+    """
+    try:
+        if not image_url.startswith("data:"):
+            log.warning(f"DEBUG: Only data URLs are supported, got: {image_url[:50]}...")
+            return None
+
+        url = f"{base_url}/files/upload"
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+        }
+
+        # Base64 이미지 처리
+        header, encoded = image_url.split(",", 1)
+        content_type = header.split(":")[1].split(";")[0]
+
+        # Base64 디코딩
+        image_data = base64.b64decode(encoded)
+
+        # 파일 확장자 결정
+        if "jpeg" in content_type or "jpg" in content_type:
+            filename = f"vacation_image_{user_id}.jpg"
+            file_type = "image"
+        elif "png" in content_type:
+            filename = f"vacation_image_{user_id}.png"
+            file_type = "image"
+        else:
+            filename = f"vacation_image_{user_id}.jpg"  # 기본값
+            file_type = "image"
+
+        session = None
+        r = None
+
+        try:
+            session = aiohttp.ClientSession(
+                trust_env=True,
+                timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            )
+
+            # FormData 구성
+            form_data = aiohttp.FormData()
+            form_data.add_field(
+                "file",
+                io.BytesIO(image_data),
+                filename=filename,
+                content_type=content_type
+            )
+            form_data.add_field("user", user_id)
+
+            log.info(f"DEBUG: Uploading image to Dify: {filename}, size: {len(image_data)} bytes")
+
+            r = await session.post(
+                url=url,
+                data=form_data,
+                headers=headers,
+                ssl=AIOHTTP_CLIENT_SESSION_SSL,
+            )
+
+            if r.status >= 400:
+                error_text = await r.text()
+                log.error(f"DEBUG: Dify file upload error {r.status}: {error_text}")
+                return None
+
+            response_data = await r.json()
+            log.info(f"DEBUG: Dify file upload response: {response_data}")
+
+            # 파일 ID 추출
+            file_id = response_data.get("id")
+            if file_id:
+                log.info(f"DEBUG: Successfully uploaded image to Dify with ID: {file_id}")
+                return file_id
+            else:
+                log.error(f"DEBUG: No file ID in Dify upload response: {response_data}")
+                return None
+
+        finally:
+            if r:
+                r.close()
+            if session:
+                await session.close()
+
+    except Exception as e:
+        log.exception(f"Error uploading image to Dify: {e}")
+        return None
 
 async def process_vacation_request_with_dify(
     message: str,
     user_id: str,
+    images: Optional[list] = None,
     enable_dify_api: bool = False,
     base_urls: Optional[list] = None,
     api_keys: Optional[list] = None
@@ -74,6 +190,7 @@ async def process_vacation_request_with_dify(
     Args:
         message: 사용자의 휴가 신청 메시지
         user_id: 사용자 ID
+        images: 첨부된 이미지 URL 리스트
         enable_dify_api: Dify API 활성화 여부
         base_urls: Dify API 베이스 URL 리스트
         api_keys: Dify API 키 리스트
@@ -112,12 +229,48 @@ async def process_vacation_request_with_dify(
         }
         log.info(f"DEBUG: Request headers prepared (API key masked)")
 
+        # 이미지를 먼저 Dify에 업로드
+        uploaded_files = []
+        if images:
+            log.info(f"DEBUG: Processing {len(images)} images for Dify")
+            for idx, image_url in enumerate(images):
+                if image_url.startswith("data:"):
+                    # 이미지를 Dify에 업로드
+                    file_id = await upload_image_to_dify(
+                        image_url, base_url, api_key, user_id
+                    )
+                    if file_id:
+                        file_info = {
+                            "type": "image",
+                            "transfer_method": "local_file",
+                            "upload_file_id": file_id
+                        }
+                        uploaded_files.append(file_info)
+                        log.info(f"DEBUG: Successfully uploaded image {idx} with file_id: {file_id}")
+                    else:
+                        log.error(f"DEBUG: Failed to upload image {idx}")
+                else:
+                    log.warning(f"DEBUG: Skipping non-data URL image: {image_url[:50]}...")
+
+        # inputs에 이미지 파일들을 포함
+        inputs = {
+            "user_message": message,
+            "vacation_request": message,
+            "user_id": user_id
+        }
+
+        # 업로드된 파일이 있으면 user_sign 변수에 추가 (단일 파일)
+        if uploaded_files:
+            # user_sign은 단일 파일을 받는 변수이므로 첫 번째 파일만 전달
+            inputs["user_sign"] = uploaded_files[0]
+            log.info(f"DEBUG: Added single file to user_sign: {uploaded_files[0]}")
+            if len(uploaded_files) > 1:
+                log.warning(f"DEBUG: Multiple files uploaded but user_sign accepts only one. Ignoring {len(uploaded_files)-1} additional files")
+        else:
+            log.info(f"DEBUG: No files uploaded, user_sign will be null")
+
         payload = {
-            "inputs": {
-                "user_message": message,
-                "vacation_request": message,
-                "user_id": user_id
-            },
+            "inputs": inputs,
             "response_mode": "blocking",
             "user": user_id
         }

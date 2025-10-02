@@ -91,6 +91,30 @@ def get_last_user_message(messages: list[dict]) -> Optional[str]:
     return get_content_from_message(message)
 
 
+def get_images_from_message(message: dict) -> list[str]:
+    """메시지에서 이미지 URL들을 추출합니다."""
+    images = []
+    if isinstance(message.get("content"), list):
+        for item in message["content"]:
+            if item.get("type") == "image_url":
+                img_url = item.get("image_url", {}).get("url", "")
+                if img_url:
+                    images.append(img_url)
+    return images
+
+
+def get_last_user_message_with_images(messages: list[dict]) -> tuple[Optional[str], list[str]]:
+    """마지막 사용자 메시지의 텍스트와 이미지들을 반환합니다."""
+    message = get_last_user_message_item(messages)
+    if message is None:
+        return None, []
+
+    text_content = get_content_from_message(message)
+    images = get_images_from_message(message)
+
+    return text_content, images
+
+
 def get_last_assistant_message_item(messages: list[dict]) -> Optional[dict]:
     for message in reversed(messages):
         if message["role"] == "assistant":

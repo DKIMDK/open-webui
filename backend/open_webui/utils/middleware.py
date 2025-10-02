@@ -78,6 +78,7 @@ from open_webui.utils.misc import (
     add_or_update_system_message,
     add_or_update_user_message,
     get_last_user_message,
+    get_last_user_message_with_images,
     get_last_assistant_message,
     get_system_message,
     prepend_to_first_user_message_content,
@@ -879,10 +880,10 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                     ]
 
     # Model "Knowledge" handling
-    user_message = get_last_user_message(form_data["messages"])
+    user_message, user_images = get_last_user_message_with_images(form_data["messages"])
 
     # DEBUG: 모든 사용자 메시지 로그
-    log.info(f"DEBUG: User message received from user {user.id}: '{user_message}'")
+    log.info(f"DEBUG: User message received from user {user.id}: '{user_message}', images: {len(user_images) if user_images else 0}")
 
     # 휴가 신청 감지 및 처리
     if user_message:
@@ -908,6 +909,7 @@ async def process_chat_payload(request, form_data, user, metadata, model):
                 dify_response = await process_vacation_request_with_dify(
                     user_message,
                     str(user.id),
+                    images=user_images,
                     enable_dify_api=enable_dify,
                     base_urls=base_urls,
                     api_keys=api_keys

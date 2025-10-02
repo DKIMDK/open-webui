@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import quote
 import asyncio
+import aiohttp
 
 from fastapi import (
     BackgroundTasks,
@@ -40,6 +41,7 @@ from open_webui.routers.retrieval import ProcessFileForm, process_file
 from open_webui.routers.audio import transcribe
 from open_webui.storage.provider import Storage
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.env import AIOHTTP_CLIENT_TIMEOUT, AIOHTTP_CLIENT_SESSION_SSL
 from pydantic import BaseModel
 
 log = logging.getLogger(__name__)
@@ -84,6 +86,68 @@ def has_access_to_file(
 # Upload File
 ############################
 
+
+async def send_file_to_dify_background(request, file_path, filename, content_type, user):
+    """백그라운드에서 업로드된 파일을 Dify로 전송"""
+    try:
+        # Dify 설정 확인
+        if not (hasattr(request.app.state.config, 'ENABLE_DIFY_API') and
+                request.app.state.config.ENABLE_DIFY_API and
+                request.app.state.config.DIFY_API_BASE_URLS and
+                request.app.state.config.DIFY_API_KEYS):
+            log.debug("Dify API not configured, skipping file upload to Dify")
+            return
+
+        base_url = request.app.state.config.DIFY_API_BASE_URLS[0]
+        api_key = request.app.state.config.DIFY_API_KEYS[0]
+
+        url = f"{base_url}/files/upload"
+
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+        }
+
+        # 파일 경로에서 실제 파일 읽기
+        actual_file_path = Storage.get_file(file_path)
+
+        session = None
+        try:
+            session = aiohttp.ClientSession(
+                trust_env=True,
+                timeout=aiohttp.ClientTimeout(total=AIOHTTP_CLIENT_TIMEOUT)
+            )
+
+            # 파일을 읽어서 FormData 구성
+            with open(actual_file_path, 'rb') as f:
+                form_data = aiohttp.FormData()
+                form_data.add_field('file', f, filename=filename, content_type=content_type)
+                form_data.add_field('user_sign', user.id)
+
+                async with session.post(
+                    url=url,
+                    data=form_data,
+                    headers=headers,
+                    ssl=AIOHTTP_CLIENT_SESSION_SSL,
+                ) as response:
+                    if response.status < 400:
+                        result = await response.json()
+                        log.info(f"File uploaded to Dify successfully: {filename}")
+                        return result
+                    else:
+                        error_text = await response.text()
+                        log.warning(f"Failed to upload file to Dify: {error_text}")
+                        return None
+
+        except Exception as e:
+            log.exception(f"Error uploading file to Dify: {str(e)}")
+            return None
+        finally:
+            if session:
+                await session.close()
+
+    except Exception as e:
+        log.exception(f"Error in send_file_to_dify_background: {str(e)}")
+        return None
 
 def process_uploaded_file(request, file, file_path, file_item, file_metadata, user):
     try:
@@ -240,6 +304,15 @@ def upload_file_handler(
                     file_metadata,
                     user,
                 )
+                # Dify로 파일 전송도 백그라운드에서 실행
+                background_tasks.add_task(
+                    send_file_to_dify_background,
+                    request,
+                    file_path,
+                    file.filename,
+                    file.content_type,
+                    user,
+                )
                 return {"status": True, **file_item.model_dump()}
             else:
                 process_uploaded_file(
@@ -250,6 +323,14 @@ def upload_file_handler(
                     file_metadata,
                     user,
                 )
+                # Dify로 파일 전송
+                asyncio.create_task(send_file_to_dify_background(
+                    request,
+                    file_path,
+                    file.filename,
+                    file.content_type,
+                    user,
+                ))
                 return {"status": True, **file_item.model_dump()}
         else:
             if file_item:
